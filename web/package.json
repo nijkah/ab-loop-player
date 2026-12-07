@@ -1,0 +1,8 @@
+{
+  "name": "ab-loop-player-web",
+  "private": true,
+  "dependencies": {
+    "demucs-web": "1.0.2",
+    "onnxruntime-web": "1.22.0"
+  }
+}

@@ -10,3 +10,4 @@
 /dist/
 /gradle.properties
 /settings.gradle
+/web/node_modules/
