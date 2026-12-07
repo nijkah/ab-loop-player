@@ -2,6 +2,14 @@
 
 동영상·음원 구간반복 + 배속 + 재생목록 플레이어.
 
+## 모바일 웹
+
+`web/index.html`을 브라우저에서 열고 **파일 열기**로 동영상이나 음원을 선택하세요.
+재생 위치에서 **A 설정**과 **B 설정**을 누르면 해당 구간을 반복합니다. 배속과 재생목록도 사용할 수 있습니다.
+선택한 파일은 브라우저에서 직접 재생됩니다.
+
+Vercel에서 저장소를 가져올 때 **Root Directory**를 `web`으로 설정하세요. 정적 HTML이므로 빌드 없이 배포됩니다.
+
 ## APK 받기
 이 저장소의 **Releases** 에서 `ABLoopPlayer.apk` 를 내려받아 설치하세요.
 최신 버전 고정 링크: `https://github.com/<계정이름>/<저장소이름>/releases/latest/download/ABLoopPlayer.apk`

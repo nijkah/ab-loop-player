@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#111319">
+  <title>A/B 구간반복 플레이어</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111319;
+      color: #f0f2f6;
+      --surface: #191d26;
+      --line: #343b49;
+      --muted: #afb7c8;
+      --accent: #c6f477;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main {
+      --gutter: clamp(16px, 5vw, 64px);
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: max(var(--gutter), env(safe-area-inset-top))
+        max(var(--gutter), env(safe-area-inset-right))
+        max(var(--gutter), env(safe-area-inset-bottom))
+        max(var(--gutter), env(safe-area-inset-left));
+    }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.5rem, 4vw, 2.45rem); letter-spacing: -.055em; }
+    h2 { font-size: 1rem; }
+    button, select { font: inherit; }
+    button, select {
+      min-height: 44px;
+      padding: 7px 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: inherit;
+      background: #222733;
+      touch-action: manipulation;
+    }
+    button:not(:disabled), select:not(:disabled) { cursor: pointer; }
+    button:not(:disabled):hover, select:not(:disabled):hover { border-color: var(--accent); }
+    :is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    :is(button, select):disabled { opacity: .47; }
+    [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+    .primary { background: var(--accent); color: #202b12; border-color: var(--accent); font-weight: 700; }
+    .header, .list-header, .clock, .transport, .loop-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .header, .list-header, .clock { justify-content: space-between; }
+    .header { margin-bottom: 22px; flex-wrap: wrap; gap: 14px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 2.45fr) minmax(230px, 1fr); gap: 16px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+    .stage {
+      display: grid;
+      place-items: center;
+      position: relative;
+      overflow: hidden;
+      aspect-ratio: 16 / 9;
+      min-height: 190px;
+      background: radial-gradient(ellipse at 48% 0%, #262f3c, #11151e 68%);
+      border-radius: 13px 13px 0 0;
+    }
+    .stage.has-video { background: #0b0c10; }
+    video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .empty { display: grid; justify-items: center; gap: 10px; padding: 20px; text-align: center; }
+    .empty p { color: var(--muted); }
+    .note { color: var(--accent); font-size: 2.2rem; line-height: 1; }
+    .drop-active .stage { outline: 3px dashed var(--accent); outline-offset: -5px; }
+    .controls { padding: clamp(12px, 3vw, 22px); }
+    .track-name { overflow-wrap: anywhere; margin-bottom: 12px; }
+    .timeline {
+      --start: 0%;
+      --end: 0%;
+      --progress: 0%;
+      position: relative;
+    }
+    .timeline-rail {
+      position: absolute;
+      background: linear-gradient(90deg, #657586 var(--progress), #303848 var(--progress));
+      inset: 19px 7px auto;
+      height: 6px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .region {
+      position: absolute;
+      left: var(--start);
+      right: calc(100% - var(--end));
+      height: 100%;
+      background: var(--accent);
+      border-radius: 4px;
+    }
+    .timeline[data-loop="off"] .region { opacity: .5; }
+    .marker { position: absolute; top: -3px; width: 2px; height: 12px; background: var(--accent); }
+    #marker-a { left: var(--start); }
+    #marker-b { left: var(--end); }
+    #seek { position: relative; display: block; appearance: none; width: 100%; height: 44px; margin: 0; background: transparent; }
+    #seek:not(:disabled) { cursor: pointer; }
+    #seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #f0f2f6; }
+    #seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #f0f2f6; }
+    #seek:disabled { opacity: .35; }
+    .clock, .point { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+    .transport, .loop-controls { flex-wrap: wrap; margin-top: 16px; }
+    .loop-controls { padding-top: 16px; border-top: 1px solid var(--line); }
+    .speed { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; color: var(--muted); }
+    .speed select { color: #f0f2f6; }
+    .point { margin-inline-start: 4px; }
+    .hint, .status { font-size: .875rem; color: var(--muted); line-height: 1.55; }
+    .hint { margin-top: 12px; }
+    .status { color: var(--accent); margin-top: 8px; }
+    .status:empty { display: none; }
+    .playlist { align-self: start; padding: 16px; }
+    .list-header { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    #count { color: var(--muted); font-variant-numeric: tabular-nums; }
+    #tracks { list-style: none; padding: 0; margin: 8px 0 0; max-height: 26rem; overflow: auto; }
+    #tracks li { display: flex; align-items: center; }
+    #tracks button { width: 100%; text-align: left; overflow-wrap: anywhere; margin-top: 5px; }
+    #tracks button[aria-current="true"] { border-color: var(--accent); color: var(--accent); }
+    @media (max-width: 760px) {
+      main { --gutter: 12px; }
+      .header { margin-bottom: 12px; gap: 8px; }
+      .header h1 { font-size: clamp(1.15rem, 5.3vw, 1.6rem); }
+      .layout { grid-template-columns: 1fr; gap: 12px; }
+      .stage { min-height: 0; }
+      .stage:not(.has-video) { aspect-ratio: auto; min-height: 108px; }
+      .controls { padding: 12px; }
+      .track-name { margin-bottom: 2px; }
+      .transport, .loop-controls { margin-top: 12px; }
+      .loop-controls { display: grid; grid-template-columns: 1fr 1fr; padding-top: 12px; }
+      .loop-controls button { min-height: 48px; }
+      .timeline-rail { inset-inline: 11px; }
+      #seek::-webkit-slider-thumb { width: 22px; height: 22px; }
+      #seek::-moz-range-thumb { width: 22px; height: 22px; }
+    }
+    @media (max-width: 370px) {
+      .transport { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+      .speed { grid-column: 1 / -1; margin-inline-start: 0; }
+      .speed select { flex: 1; }
+    }
+  </style>
+</head>
+<body>
+  <main id="app">
+    <header class="header">
+      <h1>A/B 구간반복 플레이어</h1>
+      <button id="open" class="primary">파일 열기</button>
+      <input id="files" type="file" accept="audio/*,video/*,.m4a,.m4v,.mkv,.opus,.oga,.ogv" multiple hidden>
+    </header>
+    <div class="layout">
+      <section class="panel" aria-label="플레이어">
+        <div class="stage" id="stage">
+          <video id="media" playsinline preload="metadata" hidden></video>
+          <div class="empty" id="placeholder">
+            <span class="note" aria-hidden="true">♫</span>
+            <p id="placeholder-text">파일 열기로 동영상이나 음원을 선택하세요.</p>
+          </div>
+        </div>
+        <div class="controls">
+          <h2 class="track-name" id="track-name">선택된 파일 없음</h2>
+          <div class="timeline" id="timeline" data-loop="off">
+            <div class="timeline-rail" aria-hidden="true">
+              <span class="region" id="region" hidden></span>
+              <span class="marker" id="marker-a" hidden></span>
+              <span class="marker" id="marker-b" hidden></span>
+            </div>
+            <input id="seek" type="range" min="0" max="0" step="any" value="0" aria-label="재생 위치" disabled>
+          </div>
+          <div class="clock"><span id="position">00:00.00</span><span id="duration">00:00.00</span></div>
+          <div class="transport">
+            <button id="play" class="primary" disabled>재생</button>
+            <button id="back" disabled aria-label="5초 뒤로">−5초</button>
+            <button id="forward" disabled aria-label="5초 앞으로">+5초</button>
+            <label class="speed">배속
+              <select id="speed">
+                <option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+          </div>
+          <div class="loop-controls" aria-label="구간 반복 설정">
+            <button id="set-a" disabled>A 설정 <span class="point" id="point-a">—</span></button>
+            <button id="set-b" disabled>B 설정 <span class="point" id="point-b">—</span></button>
+            <button id="loop" aria-pressed="false" disabled>구간 반복</button>
+            <button id="clear" disabled>구간 지우기</button>
+          </div>
+          <p class="hint">재생 위치에서 A와 B를 지정하세요. 두 지점이 정해지면 반복이 켜집니다.</p>
+          <p class="status" id="status" role="status"></p>
+        </div>
+      </section>
+      <aside class="panel playlist" aria-label="재생목록">
+        <div class="list-header"><h2>재생목록</h2><span id="count">0개</span></div>
+        <p class="hint" id="empty-list">파일을 여러 개 열면 순서대로 재생됩니다.</p>
+        <ol id="tracks"></ol>
+      </aside>
+    </div>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const media = byId('media');
+    const picker = byId('files');
+    const seek = byId('seek');
+    const play = byId('play');
+    const speed = byId('speed');
+    const loop = byId('loop');
+    const timeline = byId('timeline');
+    const status = byId('status');
+    const tracks = [];
+    const minimumLoop = 0.1;
+    let current = null;
+    let activeUrl = '';
+    let frame = 0;
+
+    function format(seconds) {
+      const hundredths = Math.floor(Math.max(0, seconds) * 100 + 1e-7);
+      const minutes = String(Math.floor(hundredths / 6000)).padStart(2, '0');
+      const remainder = String(Math.floor(hundredths / 100) % 60).padStart(2, '0');
+      return minutes + ':' + remainder + '.' + String(hundredths % 100).padStart(2, '0');
+    }
+
+    function hasDuration() {
+      return media.readyState >= HTMLMediaElement.HAVE_METADATA &&
+        Number.isFinite(media.duration) && media.duration > 0 && !media.error;
+    }
+
+    function hasLoop() {
+      return current?.a != null && current.b != null;
+    }
+
+    function percentage(value) {
+      return hasDuration() ? 100 * Math.min(1, value / media.duration) + '%' : '0%';
+    }
+
+    function updatePosition() {
+      const position = hasDuration() ? media.currentTime : 0;
+      seek.value = position;
+      seek.setAttribute('aria-valuetext', format(position));
+      byId('position').textContent = format(position);
+      timeline.style.setProperty('--progress', percentage(position));
+    }
+
+    function renderControls() {
+      const ready = hasDuration();
+      const a = current?.a;
+      const b = current?.b;
+      for (const id of ['seek', 'back', 'forward', 'set-a', 'set-b']) {
+        byId(id).disabled = !ready;
+      }
+      play.disabled = !current || Boolean(media.error);
+      play.textContent = media.paused || media.ended ? '재생' : '일시정지';
+      seek.max = ready ? media.duration : 0;
+      byId('duration').textContent = format(ready ? media.duration : 0);
+      byId('point-a').textContent = a == null ? '—' : format(a);
+      byId('point-b').textContent = b == null ? '—' : format(b);
+      byId('marker-a').hidden = !ready || a == null;
+      byId('marker-b').hidden = !ready || b == null;
+      byId('region').hidden = !ready || !hasLoop();
+      timeline.style.setProperty('--start', percentage(a ?? 0));
+      timeline.style.setProperty('--end', percentage(b ?? 0));
+      timeline.dataset.loop = current?.repeat ? 'on' : 'off';
+      loop.setAttribute('aria-pressed', String(Boolean(current?.repeat)));
+      loop.disabled = !ready || !hasLoop();
+      byId('clear').disabled = !ready || (a == null && b == null);
+      updatePosition();
+    }
+
+    function rewindIfNeeded() {
+      if (!hasDuration() || !current?.repeat || media.seeking) return;
+      if (media.currentTime < current.a - 0.001 || media.currentTime >= current.b) {
+        media.currentTime = current.a;
+      }
+    }
+
+    function tick() {
+      rewindIfNeeded();
+      updatePosition();
+      frame = media.paused || media.ended ? 0 : requestAnimationFrame(tick);
+    }
+
+    function playMedia() {
+      const source = activeUrl;
+      rewindIfNeeded();
+      media.play().catch((error) => {
+        if (source === activeUrl && error.name !== 'AbortError') {
+          status.textContent = error.name === 'NotAllowedError'
+            ? '재생 버튼을 눌러 시작하세요.'
+            : '이 파일을 재생할 수 없습니다. 브라우저가 지원하는 형식인지 확인하세요.';
+        }
+      });
+    }
+
+    function renderTrackSelection() {
+      for (const button of byId('tracks').querySelectorAll('button')) {
+        button.setAttribute('aria-current', String(tracks[Number(button.dataset.index)] === current));
+      }
+    }
+
+    function selectTrack(track, autoplay = false) {
+      if (track === current) {
+        if (autoplay && media.paused) playMedia();
+        return;
+      }
+      media.pause();
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+      current = track;
+      activeUrl = URL.createObjectURL(track.file);
+      status.textContent = '';
+      byId('track-name').textContent = track.file.name;
+      byId('placeholder-text').textContent = '파일 여는 중…';
+      byId('placeholder').hidden = false;
+      byId('stage').classList.remove('has-video');
+      media.hidden = true;
+      media.src = activeUrl;
+      media.load();
+      media.playbackRate = Number(speed.value);
+      renderTrackSelection();
+      renderControls();
+      if (autoplay) playMedia();
+    }
+
+    function addFiles(files) {
+      const previousCount = tracks.length;
+      for (const file of files) {
+        if (!/^(audio|video)\//.test(file.type) &&
+            !/\.(aac|aiff?|avi|flac|m4a|m4v|mkv|mov|mp3|mp4|oga|ogg|ogv|opus|wav|webm)$/i.test(file.name)) continue;
+        const track = { file, a: null, b: null, repeat: false };
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.textContent = file.name;
+        button.dataset.index = tracks.length;
+        button.addEventListener('click', () => selectTrack(track, true));
+        item.append(button);
+        byId('tracks').append(item);
+        tracks.push(track);
+      }
+      if (!current && tracks.length) selectTrack(tracks[0]);
+      renderTrackSelection();
+      byId('count').textContent = tracks.length + '개';
+      byId('empty-list').hidden = tracks.length > 0;
+      if (files.length && tracks.length === previousCount) {
+        status.textContent = '동영상이나 음원 파일을 선택하세요.';
+      }
+    }
+
+    function setPoint(point) {
+      if (!hasDuration()) return;
+      const time = media.currentTime;
+      const other = point === 'a' ? current.b : current.a;
+      const span = point === 'a' ? other - time : time - other;
+      if (other != null && span + 1e-7 < minimumLoop) {
+        status.textContent = 'B는 A보다 0.1초 이상 뒤에 있어야 합니다.';
+        return;
+      }
+      status.textContent = '';
+      current[point] = time;
+      current.repeat = hasLoop();
+      if (current.repeat && !media.paused) rewindIfNeeded();
+      renderControls();
+    }
+
+    function jump(time) {
+      if (!hasDuration()) return;
+      media.currentTime = Math.max(0, Math.min(media.duration, time));
+      updatePosition();
+    }
+
+    byId('open').addEventListener('click', () => picker.click());
+    picker.addEventListener('change', () => {
+      addFiles(picker.files);
+      picker.value = '';
+    });
+    for (const type of ['dragover', 'drop']) {
+      window.addEventListener(type, (event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        if (type === 'dragover') {
+          event.dataTransfer.dropEffect = 'copy';
+          byId('app').classList.add('drop-active');
+        } else {
+          byId('app').classList.remove('drop-active');
+          addFiles(event.dataTransfer.files);
+        }
+      });
+    }
+    window.addEventListener('dragleave', (event) => {
+      if (!event.relatedTarget) byId('app').classList.remove('drop-active');
+    });
+
+    play.addEventListener('click', () => media.paused || media.ended ? playMedia() : media.pause());
+    byId('back').addEventListener('click', () => jump(media.currentTime - 5));
+    byId('forward').addEventListener('click', () => jump(media.currentTime + 5));
+    seek.addEventListener('input', () => jump(seek.valueAsNumber));
+    speed.addEventListener('change', () => { media.playbackRate = Number(speed.value); });
+    byId('set-a').addEventListener('click', () => setPoint('a'));
+    byId('set-b').addEventListener('click', () => setPoint('b'));
+    loop.addEventListener('click', () => {
+      current.repeat = !current.repeat;
+      status.textContent = '';
+      if (current.repeat && !media.paused) rewindIfNeeded();
+      renderControls();
+    });
+    byId('clear').addEventListener('click', () => {
+      current.a = null;
+      current.b = null;
+      current.repeat = false;
+      status.textContent = '';
+      renderControls();
+    });
+
+    media.addEventListener('loadedmetadata', () => {
+      const video = media.videoWidth > 0;
+      media.hidden = !video;
+      byId('stage').classList.toggle('has-video', video);
+      byId('placeholder').hidden = video;
+      byId('placeholder-text').textContent = hasDuration() ? '오디오 파일' : '길이를 확인할 수 없는 파일입니다.';
+      renderControls();
+    });
+    media.addEventListener('durationchange', renderControls);
+    media.addEventListener('playing', () => {
+      cancelAnimationFrame(frame);
+      tick();
+      renderControls();
+    });
+    media.addEventListener('pause', renderControls);
+    media.addEventListener('seeked', () => {
+      if (!media.paused) rewindIfNeeded();
+      updatePosition();
+    });
+    media.addEventListener('timeupdate', () => {
+      if (!media.ended && !media.paused) rewindIfNeeded();
+      updatePosition();
+    });
+    media.addEventListener('ended', () => {
+      if (!media.ended) return;
+      const next = tracks[tracks.indexOf(current) + 1];
+      if (current?.repeat) playMedia();
+      else if (next) selectTrack(next, true);
+      else renderControls();
+    });
+    media.addEventListener('error', () => {
+      byId('placeholder-text').textContent = '이 파일을 열 수 없습니다';
+      byId('placeholder').hidden = false;
+      media.hidden = true;
+      status.textContent = '브라우저가 지원하는 파일 형식이나 코덱인지 확인하세요.';
+      renderControls();
+    });
+  </script>
+</body>
+</html>
