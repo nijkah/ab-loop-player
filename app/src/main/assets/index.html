@@ -841,7 +841,7 @@ if(recall('view','player')==='metro')show('metro');
   <div class="dch">
     <button data-mode="split"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="1.6" fill="currentColor"/><circle cx="15" cy="12" r="1.6" fill="currentColor"/><circle cx="7" cy="18" r="1.6" fill="currentColor"/></svg><span>악기 분리하기<small>드럼 제거 · 베이스 제거 · 드럼+베이스만 모두 가능</small></span></button>
   </div>
-  <p class="dnote">처음 한 번 AI 모델(약 172MB)을 받아요. 와이파이에서 쓰세요. 처리 중에는 화면을 켜 두세요.</p>
+  <p class="dnote" id="splitNote">처음 한 번 AI 모델을 받아요. 처리 중에는 화면을 켜 두세요.</p>
 </div>
 <div class="sheet dsheet" id="shDrumSaved" role="dialog" aria-label="저장된 악기 분리">
   <div class="grab"></div>
@@ -869,6 +869,9 @@ const P=window.ABP;
 const IN_APP=location.host==='appassets.androidplatform.net';
 const AudioCtx=window.AudioContext||window.webkitAudioContext;
 const canSeparate=typeof WebAssembly==='object'&&typeof AudioCtx==='function';
+const MODEL_BYTES=IN_APP?180534758:35856320;
+const MODEL_SIZE='약 '+Math.round(MODEL_BYTES/1048576)+'MiB';
+$('splitNote').textContent='처음 한 번 '+(IN_APP?'AI 모델':'SCNet-RoFormer 모델')+'('+MODEL_SIZE+')을 받아요. 처리 중에는 화면을 켜 두세요.';
 let busy=false,cancelled=false,engine=null;
 /* the three parts, in the order they sit in the stem file (channel pairs 1-2, 3-4, 5-6) */
 const PARTS=[{k:'drum',n:'드럼'},{k:'bass',n:'베이스'},{k:'rest',n:'나머지'}];
@@ -913,45 +916,97 @@ $('sCancel').onclick=()=>{cancelled=true;$('sMsg').textContent='취소하는 중
 const show=(title,pct,msg)=>{if(title)$('sTitle').textContent=title;if(pct!=null){$('sBar').style.width=pct+'%';$('sPct').textContent=Math.floor(pct)+'%'}if(msg!=null)$('sMsg').textContent=msg};
 const mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+'분 '+String(s%60).padStart(2,'0')+'초'};
 
-/* ---------- engine: bundled ONNX Runtime Web + HTDemucs ---------- */
-async function loadEngine(){
+/* ---------- engine: ONNX Runtime Web + SCNet-RoFormer (HTDemucs on Android) ---------- */
+async function loadEngine(tryGPU=true){
   if(engine)return engine;
   const ort=await import('./ort/ort.webgpu.min.mjs');
-  const dm=await import('./demucs/index.js');
+  const scnet=IN_APP?null:await import('./scnet-roformer.mjs');
+  const dm=IN_APP?await import('./demucs/index.js'):null;
   ort.env.wasm.wasmPaths=new URL('./ort/',location.href).href;
   ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;
-  const buf=await getModel(dm.CONSTANTS.DEFAULT_MODEL_URL);
+  const buf=await getModel(scnet?scnet.modelUrl:dm.CONSTANTS.DEFAULT_MODEL_URL);
   show('AI 모델 준비 중',100,'처음엔 1분 정도 걸릴 수 있어요');
-  const eps=navigator.gpu?['webgpu','wasm']:['wasm'];
+  let webgpu=tryGPU&&Boolean(navigator.gpu);
   let session;
-  try{session=await ort.InferenceSession.create(buf,{executionProviders:eps,graphOptimizationLevel:'basic'})}
-  catch(e){if(eps[0]==='webgpu')session=await ort.InferenceSession.create(buf,{executionProviders:['wasm'],graphOptimizationLevel:'basic'});else throw e}
-  engine={ort,dm,session,threads:ort.env.wasm.numThreads};
+  try{
+    const executionProviders=webgpu?['webgpu','wasm']:['wasm'];
+    session=await ort.InferenceSession.create(buf,{executionProviders,graphOptimizationLevel:'basic'});
+  }catch(e){
+    if(!webgpu)throw e;
+    webgpu=false;
+    session=await ort.InferenceSession.create(buf,{executionProviders:['wasm'],graphOptimizationLevel:'basic'});
+  }
+  engine={ort,dm,scnet,session,webgpu,threads:ort.env.wasm.numThreads};
   return engine;
 }
 async function getModel(url){
   let cache=null;try{cache=await caches.open('abloop-ai-v1')}catch(e){}
   if(cache){const hit=await cache.match(url);if(hit){show('AI 모델 불러오는 중',100,'저장된 모델을 쓰는 중');return await hit.arrayBuffer()}}
-  show('AI 모델 다운로드',0,'처음 한 번만 받아요 (약 172MB)');
+  show('AI 모델 다운로드',0,'처음 한 번만 받아요 ('+MODEL_SIZE+')');
   const res=await fetch(url);
   if(!res.ok)throw new Error('모델을 받지 못했어요 ('+res.status+')');
-  const total=Number(res.headers.get('Content-Length'))||172e6;
+  const total=Number(res.headers.get('Content-Length'))||MODEL_BYTES;
   const rd=res.body.getReader(),parts=[];let got=0;
   for(;;){
     if(cancelled){try{rd.cancel()}catch(e){}throw new Error('cancel')}
     const {done,value}=await rd.read();if(done)break;
     parts.push(value);got+=value.length;
-    show(null,got/total*100,(got/1048576).toFixed(0)+' / '+(total/1048576).toFixed(0)+' MB');
+    show(null,got/total*100,(got/1048576).toFixed(0)+' / '+(total/1048576).toFixed(0)+' MiB');
   }
   const blob=new Blob(parts);parts.length=0;
   if(cache){try{await cache.put(url,new Response(blob,{headers:{'Content-Type':'application/octet-stream'}}))}catch(e){}}
   return await blob.arrayBuffer();
 }
 
-/* ---------- separation: keep model tracks 0 (drums) and 1 (bass); the rest = mix − drums − bass ---------- */
+async function demucsChunk(ort,dm,session,left,right,length){
+  const C=dm.CONSTANTS,TS=C.TRAINING_SAMPLES;
+  const inp=dm.prepareModelInput(left,right),feeds={};
+  feeds[session.inputNames[0]]=new ort.Tensor('float32',inp.waveform,[1,2,TS]);
+  if(session.inputNames.length>1)feeds[session.inputNames[1]]=new ort.Tensor('float32',inp.magSpec,[1,4,C.MODEL_SPEC_BINS,C.MODEL_SPEC_FRAMES]);
+  const res=await session.run(feeds);
+  try{
+    let td=null,S=0,fd=null;
+    for(const t of Object.values(res)){
+      if(t.dims.length===4&&t.dims[2]===2){td=t.data;S=t.dims[3]}
+      else if(t.dims.length===5&&t.dims[2]===4)fd=t.data;
+    }
+    if(!td)throw new Error('모델 출력 형식이 예상과 달라요');
+    const spec=fd?dm.standaloneMask(fd):null;
+    return [0,1].map(tr=>{
+      const frequency=spec?dm.standaloneIspec(spec[tr],TS):null;
+      const offset=tr*2*S;
+      return [0,1].map(ch=>{
+        const signal=td.subarray(offset+ch*S,offset+ch*S+length);
+        const band=ch===0?frequency?.left:frequency?.right;
+        return band?Float32Array.from(signal,(sample,i)=>sample+band[i]):signal.slice();
+      });
+    });
+  }finally{
+    for(const t of Object.values(res))t.dispose();
+  }
+}
+
+async function scnetChunk(left,right,length){
+  const {ort,scnet,session,webgpu}=engine;
+  try{
+    return await scnet.separateChunk(ort,session,left,right,length);
+  }catch(e){
+    if(!webgpu||cancelled)throw e;
+    engine=null;
+    await session.release().catch(()=>{});
+    await loadEngine(false);
+    if(cancelled)throw new Error('cancel');
+    show('악기 분리 중',0,'WebAssembly로 처리해요');
+    return scnet.separateChunk(ort,engine.session,left,right,length);
+  }
+}
+
+/* ---------- combine overlapping predictions for drums and bass ---------- */
 async function separate(L,R){
-  const {ort,dm,session}=engine,C=dm.CONSTANTS,TS=C.TRAINING_SAMPLES;
-  const stride=Math.floor(TS*(1-C.SEGMENT_OVERLAP)),N=L.length;
+  const {ort,dm,scnet,session}=engine;
+  const TS=scnet?scnet.segmentSamples:dm.CONSTANTS.TRAINING_SAMPLES;
+  const overlap=scnet?scnet.overlap:dm.CONSTANTS.SEGMENT_OVERLAP;
+  const stride=Math.floor(TS*(1-overlap)),N=L.length;
   const nSeg=Math.max(1,Math.ceil(Math.max(0,N-TS)/stride)+1);
   const out=[0,1].map(()=>[new Float32Array(N),new Float32Array(N)]),w=new Float32Array(N);
   const t0=performance.now();let k=0;
@@ -960,26 +1015,19 @@ async function separate(L,R){
     const end=Math.min(start+TS,N),len=end-start;
     const sl=new Float32Array(TS),sr=new Float32Array(TS);
     sl.set(L.subarray(start,end));sr.set(R.subarray(start,end));
-    const inp=dm.prepareModelInput(sl,sr),feeds={};
-    feeds[session.inputNames[0]]=new ort.Tensor('float32',inp.waveform,[1,2,TS]);
-    if(session.inputNames.length>1)feeds[session.inputNames[1]]=new ort.Tensor('float32',inp.magSpec,[1,4,C.MODEL_SPEC_BINS,C.MODEL_SPEC_FRAMES]);
-    const res=await session.run(feeds);
-    let td=null,S=0,fd=null;
-    for(const n of session.outputNames){const t=res[n];
-      if(t.dims.length===4&&t.dims[2]===2){td=t.data;S=t.dims[3]}
-      else if(t.dims.length===5&&t.dims[2]===4)fd=t.data}
-    if(!td)throw new Error('모델 출력 형식이 예상과 달라요');
-    const spec=fd?dm.standaloneMask(fd):null,half=stride*0.5;
-    for(const tr of [0,1]){                                  // 0 = drums, 1 = bass
-      const f=spec?dm.standaloneIspec(spec[tr],TS):null,o=tr*2*S,[ol,or]=out[tr];
-      for(let i=0;i<len;i++){
-        const win=Math.min(1,i/half,(len-i)/half);
-        ol[start+i]+=(td[o+i]+(f?f.left[i]:0))*win;
-        or[start+i]+=(td[o+S+i]+(f?f.right[i]:0))*win;
-      }
+    const [[dl,dr],[bl,br]]=scnet
+      ?await scnetChunk(sl,sr,len)
+      :await demucsChunk(ort,dm,session,sl,sr,len);
+    const fade=scnet?TS-stride:stride*0.5;
+    for(let i=0;i<len;i++){
+      const win=Math.min(1,scnet&&start===0?1:i/fade,scnet&&end===N?1:(len-i)/fade);
+      const j=start+i;
+      out[0][0][j]+=dl[i]*win;
+      out[0][1][j]+=dr[i]*win;
+      out[1][0][j]+=bl[i]*win;
+      out[1][1][j]+=br[i]*win;
+      w[j]+=win;
     }
-    for(let i=0;i<len;i++)w[start+i]+=Math.min(1,i/half,(len-i)/half);
-    for(const n of session.outputNames){try{res[n].dispose&&res[n].dispose()}catch(e){}}
     k++;
     const el=(performance.now()-t0)/1000,left=el/k*(nSeg-k);
     show(null,k/nSeg*100,`${k}/${nSeg} 구간 · 남은 시간 약 ${mmss(left)}`);
@@ -1006,7 +1054,7 @@ function wav6(ch,sr){
 }
 
 /* ---------- saved stems: stored locally in IndexedDB per song ---------- */
-const KEY=t=>'v3:'+t.key;
+const KEY=t=>(IN_APP?'v3:':'scnet-roformer-v1:')+t.key;
 const store={db:null,
   open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open('abloop-stems',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
   async run(mode,fn){const db=await this.open();return new Promise((ok,no)=>{const tx=db.transaction('s',mode),q=fn(tx.objectStore('s'));tx.oncomplete=()=>ok(q&&q.result);tx.onerror=()=>no(tx.error)})},

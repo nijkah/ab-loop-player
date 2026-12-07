@@ -8,11 +8,21 @@
 브라우저에서 이 파일을 열고 **동영상·음원 열기**를 누르면 기기의 파일을 선택할 수 있습니다.
 재생 위치에서 **시작**과 **끝**을 지정하면 해당 구간을 반복합니다.
 PC에서는 영상과 타임라인을 왼쪽에, 재생 컨트롤과 재생목록을 오른쪽에 표시합니다.
-**분리**를 누르면 드럼, 베이스, 나머지 소리를 각각 켜고 끌 수 있습니다. 처음 사용할 때 AI 모델(약 172MB)을 내려받고 음원은 브라우저에서 직접 처리합니다.
+**분리**를 누르면 드럼, 베이스, 나머지 소리를 각각 켜고 끌 수 있습니다. 웹에서는 처음 사용할 때 SCNet-RoFormer 모델(약 34MiB)을 내려받고 음원은 브라우저에서 직접 처리합니다.
 로컬에서 확인하려면 저장소 루트에서 `npm ci --ignore-scripts --prefix web`로 의존성을 설치한 뒤 `node web/build.mjs`를 실행하고, `dist`를 로컬 HTTP 서버로 여세요.
 
 Vercel에서 저장소를 가져올 때 **Root Directory**는 저장소 루트로 지정하세요.
 `vercel.json`이 공용 화면과 PC용 스타일을 정적 배포 폴더에 생성합니다.
+
+웹 모델은 [ZFTurbo SCNet-RoFormer v1.0.24](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.24)의 MUSDB18HQ+MoisesDB 가중치를 사용합니다. `web/export-scnet-roformer.py`가 드럼·베이스 출력만 ONNX로 내보내며, 나머지 소리는 브라우저에서 원곡에 두 출력을 빼서 만듭니다. 가중치 이용 조건은 `web/models/LICENSE`에 있습니다.
+
+같은 모델을 다시 내보내려면 저장소 루트에서 다음 명령을 실행하세요.
+
+```sh
+uv run --no-project --python 3.11 \
+  --with torch==2.8.0 --with onnx==1.19.1 --with onnxruntime==1.23.2 \
+  --with einops==0.8.1 --with PyYAML==6.0.2 web/export-scnet-roformer.py
+```
 
 ## APK 받기
 이 저장소의 **Releases** 에서 `ABLoopPlayer.apk` 를 내려받아 설치하세요.
