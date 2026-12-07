@@ -1,0 +1,12 @@
+/.github/
+/.gitignore
+/README.md
+/app/abloop.keystore
+/app/build.gradle
+/app/src/main/AndroidManifest.xml
+/app/src/main/java/
+/app/src/main/res/
+/build.gradle
+/dist/
+/gradle.properties
+/settings.gradle
