@@ -1,1 +1,5 @@
 web/models/*.onnx binary
+web/audiocpp/*.wasm binary linguist-generated=true
+web/audiocpp/audiocpp_cli.js -diff linguist-generated=true
+web/audiocpp/LICENSE-* whitespace=-blank-at-eol,-blank-at-eof
+web/audiocpp-webgpu.patch whitespace=-blank-at-eol

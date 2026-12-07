@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const source = new URL('../app/src/main/assets/index.html', import.meta.url);
 const output = new URL('../dist/', import.meta.url);
@@ -19,6 +19,9 @@ await Promise.all([ortOutput, demucsOutput, modelOutput].map((dir) => mkdir(dir,
 await Promise.all([
   writeFile(new URL('index.html', output), html.replace('</head>', desktopStyles + '\n</head>')),
   copyFile(new URL('desktop.css', import.meta.url), new URL('desktop.css', output)),
+  copyFile(new URL('bs-roformer-q8.mjs', import.meta.url), new URL('bs-roformer-q8.mjs', output)),
+  copyFile(new URL('bs-roformer-worker.js', import.meta.url), new URL('bs-roformer-worker.js', output)),
+  cp(new URL('audiocpp/', import.meta.url), new URL('audiocpp/', output), { recursive: true }),
   copyFile(new URL('scnet-roformer.mjs', import.meta.url), new URL('scnet-roformer.mjs', output)),
   copyFile(new URL('models/scnet-roformer-v1.onnx', import.meta.url), new URL('scnet-roformer-v1.onnx', modelOutput)),
   copyFile(new URL('models/LICENSE', import.meta.url), new URL('LICENSE', modelOutput)),

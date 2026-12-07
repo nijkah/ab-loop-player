@@ -308,7 +308,7 @@ function go(d,autoplay){
   toast((tracks.indexOf(T)+1)+'/'+tracks.length+' '+T.title);
 }
 function removeTrack(i){
-  const t=tracks[i];t.el.pause();t.el.removeAttribute('src');t.el.load();t.el.remove();URL.revokeObjectURL(t.url);
+  const t=tracks[i];t.stems?.release();t.el.pause();t.el.removeAttribute('src');t.el.load();t.el.remove();URL.revokeObjectURL(t.url);
   if(t.pic){t.pic.pause();t.pic.removeAttribute('src');t.pic.load();t.pic.remove()}
   tracks.splice(i,1);
   if(t===T){T=null;if(tracks.length)select(Math.min(i,tracks.length-1),false);else{showTrack();renderList()}}
@@ -816,6 +816,9 @@ if(recall('view','player')==='metro')show('metro');
 .drng button.on{background:var(--mint);color:#111}
 .drng button:disabled{opacity:.35}
 .dnote{font-size:12px;color:var(--mute);margin:10px 0 0;line-height:1.5}
+.split-model:not([hidden]){display:grid;gap:6px;margin:12px 0;color:var(--ink);font-size:15px}
+.split-model select{width:100%;min-height:44px;padding:8px 10px;border:1px solid #55555a;border-radius:10px;background:var(--deep);color:inherit;font:inherit}
+.dch button[hidden]{display:none}
 .sepov{position:fixed;inset:0;z-index:40;background:rgba(10,10,11,.92);display:none;place-items:center;padding:24px}
 .sepov.on{display:grid}
 .sepbox{width:min(92vw,380px);background:#232324;border-radius:20px;padding:22px 20px;text-align:center}
@@ -838,6 +841,9 @@ if(recall('view','player')==='metro')show('metro');
   <div class="grab"></div>
   <div class="sh"><h3>악기 분리 (AI) · 시험 기능</h3><button class="x" data-close>×</button></div>
   <p class="lead">곡을 드럼 · 베이스 · 나머지 악기로 한 번 나눠 두면, 재생 중에 버튼으로 각각 바로 끄고 켤 수 있어요. 음원은 이 기기에서 처리돼요.</p>
+  <label class="split-model" id="splitModelRow" hidden>분리 모델
+    <select id="splitModel"></select>
+  </label>
   <div class="dch">
     <button data-mode="split"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="1.6" fill="currentColor"/><circle cx="15" cy="12" r="1.6" fill="currentColor"/><circle cx="7" cy="18" r="1.6" fill="currentColor"/></svg><span>악기 분리하기<small>드럼 제거 · 베이스 제거 · 드럼+베이스만 모두 가능</small></span></button>
   </div>
@@ -848,6 +854,7 @@ if(recall('view','player')==='metro')show('metro');
   <div class="sh"><h3>악기 분리 결과</h3><button class="x" data-close>×</button></div>
   <p class="lead" id="dsInfo">저장한 분리 결과를 다시 열면 바로 적용돼요.</p>
   <div class="dch">
+    <button id="dsChange" hidden><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>모델 선택</span></button>
     <button id="dsDel"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>이 곡의 분리 결과 삭제<small>원곡은 그대로 남아요</small></span></button>
   </div>
   <p class="dnote">재생 화면의 드럼 · 베이스 · 나머지 버튼으로 각 악기를 켜고 끌 수 있어요.</p>
@@ -869,10 +876,40 @@ const P=window.ABP;
 const IN_APP=location.host==='appassets.androidplatform.net';
 const AudioCtx=window.AudioContext||window.webkitAudioContext;
 const canSeparate=typeof WebAssembly==='object'&&typeof AudioCtx==='function';
-const MODEL_BYTES=IN_APP?180534758:35856320;
-const MODEL_SIZE='약 '+Math.round(MODEL_BYTES/1048576)+'MiB';
-$('splitNote').textContent='처음 한 번 '+(IN_APP?'AI 모델':'SCNet-RoFormer 모델')+'('+MODEL_SIZE+')을 받아요. 처리 중에는 화면을 켜 두세요.';
-let busy=false,cancelled=false,engine=null;
+const MODELS={
+  htdemucs:{id:'htdemucs',name:'HTDemucs',bytes:180534758,key:'v3'},
+  scnet:{id:'scnet',name:'SCNet-RoFormer',bytes:35856320,key:'scnet-roformer-v1'},
+  q8:{id:'q8',name:'BS-RoFormer SW Q8',bytes:188281088,key:'bs-roformer-sw-q8-v1',
+    url:'https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/680397a54fcb7164b8bbcbb6c124b15f225f0806/BS-RoFormer-SW-GGUF/bs-roformer-sw-q8_0.gguf',
+    sha256:'eaaa4319db0d486f228beb277849055f02fac20c51338b411d9f2aca97618c1c'},
+};
+const q8Ready=()=>Boolean(navigator.gpu&&globalThis.crossOriginIsolated&&WebAssembly.Suspending);
+const modelSelect=$('splitModel');
+const modelSize=model=>'약 '+Math.round(model.bytes/1000000)+'MB';
+let preferredModel=MODELS[IN_APP?'htdemucs':'scnet'];
+if(!IN_APP){
+  $('splitModelRow').hidden=false;$('dsChange').hidden=false;
+  for(const model of [MODELS.scnet,MODELS.q8]){
+    const option=new Option(model.name+' · '+modelSize(model),model.id);
+    if(model===MODELS.q8&&!q8Ready())option.textContent+=' · WebGPU 브라우저 필요';
+    modelSelect.add(option);
+  }
+  try{if(q8Ready()&&localStorage.getItem('abloop.splitModel')==='q8')preferredModel=MODELS.q8}catch(e){}
+  modelSelect.value=preferredModel.id;
+  modelSelect.onchange=()=>{
+    preferredModel=MODELS[modelSelect.value];
+    try{localStorage.setItem('abloop.splitModel',preferredModel.id)}catch(e){}
+    describeModel();
+  };
+}
+function describeModel(){
+  const model=IN_APP?MODELS.htdemucs:MODELS[modelSelect.value];
+  $('splitNote').textContent=model===MODELS.q8&&!q8Ready()
+    ?'이 모델은 WebGPU와 JSPI를 지원하는 브라우저에서 실행돼요.'
+    :'처음 한 번 모델을 내려받아요 ('+modelSize(model)+'). 처리 중에는 화면을 켜 두세요.';
+}
+describeModel();
+let busy=false,cancelled=false,engine=null,splitAbort=null;
 /* the three parts, in the order they sit in the stem file (channel pairs 1-2, 3-4, 5-6) */
 const PARTS=[{k:'drum',n:'드럼'},{k:'bass',n:'베이스'},{k:'rest',n:'나머지'}];
 
@@ -890,7 +927,7 @@ tb.onclick=()=>{
 };
 function openSaved(t){
   const mb=t.stems.size?(t.stems.size/1048576).toFixed(0)+'MB':'';
-  $('dsInfo').textContent='이 곡의 분리 결과'+(mb?' ('+mb+')':'')+'를 이 기기에 저장했어요. 다시 열어도 바로 적용돼요.';
+  $('dsInfo').textContent=MODELS[t.stems.model].name+' 분리 결과'+(mb?' ('+mb+')':'')+'가 적용돼 있어요.';
   P.sheet('shDrumSaved');
 }
 
@@ -901,17 +938,24 @@ document.querySelector('.tl').after(mix);
 mix.onclick=e=>{const b=e.target.closest('.mx');const t=P.cur();if(!b||!t||!t.stems)return;
   const k=b.dataset.p;setPart(t,k,!t.stems.on[k])};
 
-document.querySelectorAll('#shDrum [data-mode]').forEach(b=>b.onclick=()=>{P.closeSheet();run()});
+$('shDrum').querySelector('[data-mode]').onclick=()=>{
+  const model=IN_APP?MODELS.htdemucs:MODELS[modelSelect.value];
+  P.closeSheet();run(model);
+};
+$('dsChange').onclick=()=>{
+  modelSelect.value=P.cur()?.stems?.model??preferredModel.id;
+  describeModel();
+  P.sheet('shDrum');
+};
 $('shDrum').querySelector('[data-close]').onclick=()=>P.closeSheet();
 $('shDrumSaved').querySelector('[data-close]').onclick=()=>P.closeSheet();
 $('dsDel').onclick=async()=>{
   const t=P.cur();P.closeSheet();if(!t||!t.stems)return;
-  const s=t.stems;s.st.pause();try{s.src.disconnect();s.mg.disconnect()}catch(e){}URL.revokeObjectURL(s.st.src);
-  t.stems=null;t.el.muted=false;ui();
-  try{await store.del(KEY(t))}catch(e){}
+  const model=MODELS[t.stems.model];t.stems.release();ui();
+  try{await store.del(KEY(t,model))}catch(e){}
   P.toast('분리 결과를 삭제했어요');
 };
-$('sCancel').onclick=()=>{cancelled=true;$('sMsg').textContent='취소하는 중…'};
+$('sCancel').onclick=()=>{cancelled=true;splitAbort?.abort();$('sMsg').textContent='취소하는 중…'};
 
 const show=(title,pct,msg)=>{if(title)$('sTitle').textContent=title;if(pct!=null){$('sBar').style.width=pct+'%';$('sPct').textContent=Math.floor(pct)+'%'}if(msg!=null)$('sMsg').textContent=msg};
 const mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+'분 '+String(s%60).padStart(2,'0')+'초'};
@@ -924,7 +968,9 @@ async function loadEngine(tryGPU=true){
   const dm=IN_APP?await import('./demucs/index.js'):null;
   ort.env.wasm.wasmPaths=new URL('./ort/',location.href).href;
   ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;
-  const buf=await getModel(scnet?scnet.modelUrl:dm.CONSTANTS.DEFAULT_MODEL_URL);
+  const model=IN_APP?MODELS.htdemucs:MODELS.scnet;
+  const weights=await getModel(scnet?scnet.modelUrl:dm.CONSTANTS.DEFAULT_MODEL_URL,model);
+  const buf=await weights.arrayBuffer();
   show('AI 모델 준비 중',100,'처음엔 1분 정도 걸릴 수 있어요');
   let webgpu=tryGPU&&Boolean(navigator.gpu);
   let session;
@@ -939,13 +985,13 @@ async function loadEngine(tryGPU=true){
   engine={ort,dm,scnet,session,webgpu,threads:ort.env.wasm.numThreads};
   return engine;
 }
-async function getModel(url){
+async function getModel(url,model){
   let cache=null;try{cache=await caches.open('abloop-ai-v1')}catch(e){}
-  if(cache){const hit=await cache.match(url);if(hit){show('AI 모델 불러오는 중',100,'저장된 모델을 쓰는 중');return await hit.arrayBuffer()}}
-  show('AI 모델 다운로드',0,'처음 한 번만 받아요 ('+MODEL_SIZE+')');
-  const res=await fetch(url);
+  if(cache){const hit=await cache.match(url);if(hit){show('AI 모델 불러오는 중',100,'저장된 모델을 쓰는 중');return hit.blob()}}
+  show('AI 모델 다운로드',0,'처음 한 번만 받아요 ('+modelSize(model)+')');
+  const res=await fetch(url,{signal:splitAbort?.signal});
   if(!res.ok)throw new Error('모델을 받지 못했어요 ('+res.status+')');
-  const total=Number(res.headers.get('Content-Length'))||MODEL_BYTES;
+  const total=Number(res.headers.get('Content-Length'))||model.bytes;
   const rd=res.body.getReader(),parts=[];let got=0;
   for(;;){
     if(cancelled){try{rd.cancel()}catch(e){}throw new Error('cancel')}
@@ -954,8 +1000,14 @@ async function getModel(url){
     show(null,got/total*100,(got/1048576).toFixed(0)+' / '+(total/1048576).toFixed(0)+' MiB');
   }
   const blob=new Blob(parts);parts.length=0;
+  if(model.sha256){
+    show('AI 모델 확인 중',100,'받은 모델 파일을 확인해요');
+    const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+    const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    if(hash!==model.sha256)throw new Error('모델 파일이 예상한 버전과 달라요');
+  }
   if(cache){try{await cache.put(url,new Response(blob,{headers:{'Content-Type':'application/octet-stream'}}))}catch(e){}}
-  return await blob.arrayBuffer();
+  return blob;
 }
 
 async function demucsChunk(ort,dm,session,left,right,length){
@@ -1054,7 +1106,7 @@ function wav6(ch,sr){
 }
 
 /* ---------- saved stems: stored locally in IndexedDB per song ---------- */
-const KEY=t=>(IN_APP?'v3:':'scnet-roformer-v1:')+t.key;
+const KEY=(t,model)=>model.key+':'+t.key;
 const store={db:null,
   open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open('abloop-stems',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
   async run(mode,fn){const db=await this.open();return new Promise((ok,no)=>{const tx=db.transaction('s',mode),q=fn(tx.objectStore('s'));tx.oncomplete=()=>ok(q&&q.result);tx.onerror=()=>no(tx.error)})},
@@ -1065,9 +1117,12 @@ if(IN_APP)navigator.storage?.persist?.().catch(()=>{});
 async function restore(t){
   t._checked=true;
   try{
-    store.del(t.key).catch(()=>{});                       // drop drum-only results from the previous version
-    const b=await store.get(KEY(t));
-    if(b&&!t.stems&&P.tracks.includes(t)){attachStems(t,b,true);if(t===P.cur())P.toast('저장된 악기 분리를 적용했어요')}
+    const candidates=IN_APP?[preferredModel]:new Set([preferredModel,MODELS.scnet,MODELS.q8]);
+    for(const model of candidates){
+      const result=await store.get(KEY(t,model));
+      if(t.stems||t._separating||!P.tracks.includes(t))return;
+      if(result){attachStems(t,result,model,true);if(t===P.cur())P.toast('저장된 악기 분리를 적용했어요');return}
+    }
   }catch(e){}
 }
 
@@ -1075,8 +1130,9 @@ async function restore(t){
    time, loop, speed and video; each part has its own gain for instant on/off ---------- */
 let actx=null;
 function mixAudioContext(){return actx||(actx=new AudioCtx())}
-function attachStems(t,blob,fromStore){
-  if(!fromStore)store.put(KEY(t),blob).catch(()=>P.toast('저장 공간이 부족해서 분리 결과를 저장하지 못했어요'));
+function attachStems(t,blob,model,fromStore){
+  t.stems?.release();
+  if(!fromStore)store.put(KEY(t,model),blob).catch(()=>P.toast('저장 공간이 부족해서 분리 결과를 저장하지 못했어요'));
   mixAudioContext();
   const st=new Audio(URL.createObjectURL(blob));st.preload='auto';
   const src=actx.createMediaElementSource(st),sp=actx.createChannelSplitter(6),mg=actx.createChannelMerger(2);
@@ -1084,7 +1140,7 @@ function attachStems(t,blob,fromStore){
   src.connect(sp);
   g.forEach((x,i)=>{sp.connect(x,i);x.connect(mg,0,i%2)});
   mg.connect(actx.destination);
-  const m=t.el;
+  const m=t.el,events=new AbortController();
   const rate=()=>{st.playbackRate=m.playbackRate;st.preservesPitch=m.preservesPitch;st.webkitPreservesPitch=m.preservesPitch};
   const align=()=>{st.currentTime=m.currentTime};
   const playMix=()=>{
@@ -1097,16 +1153,22 @@ function attachStems(t,blob,fromStore){
       if(t.stems?.st===st)m.muted=false;
     });
   };
-  t.stems={st,src,mg,play:playMix,size:blob.size,g:{rest:[g[0],g[1]],drum:[g[2],g[3]],bass:[g[4],g[5]]},on:{drum:true,bass:true,rest:true}};
+  const release=()=>{
+    if(t.stems?.st!==st)return;
+    t.stems=null;events.abort();st.pause();m.muted=false;
+    URL.revokeObjectURL(st.src);st.removeAttribute('src');st.load();
+    src.disconnect();mg.disconnect();
+  };
+  t.stems={st,model:model.id,play:playMix,release,size:blob.size,g:{rest:[g[0],g[1]],drum:[g[2],g[3]],bass:[g[4],g[5]]},on:{drum:true,bass:true,rest:true}};
   st.addEventListener('error',()=>{
     if(t.stems?.st!==st)return;
     m.muted=false;
     if(t===P.cur())P.toast('이 브라우저에서 분리 음원을 재생할 수 없어요');
-  });
-  m.addEventListener('play',playMix);
-  m.addEventListener('pause',()=>st.pause());
-  m.addEventListener('seeking',()=>{if(t.stems)align()});
-  m.addEventListener('ratechange',()=>{if(t.stems)rate()});
+  },{signal:events.signal});
+  m.addEventListener('play',playMix,{signal:events.signal});
+  m.addEventListener('pause',()=>st.pause(),{signal:events.signal});
+  m.addEventListener('seeking',align,{signal:events.signal});
+  m.addEventListener('ratechange',rate,{signal:events.signal});
   if(!m.paused)playMix();
   ui();
 }
@@ -1140,16 +1202,32 @@ function ui(){
   if(s)mix.querySelectorAll('.mx').forEach(b=>{const on=s.on[b.dataset.p];b.classList.toggle('off',!on);b.setAttribute('aria-pressed',on)});
 }
 
-async function run(){
+async function run(model){
   if(busy)return;const src=P.cur();if(!src)return;
-  busy=true;cancelled=false;
+  if(src.stems?.model===model.id)return;
+  busy=true;cancelled=false;splitAbort=new AbortController();src._separating=true;
   let lock=null;
   const wasPlaying=!src.el.paused;src.el.pause();
   $('sepOv').classList.add('on');show('준비 중',0,'');
   try{
     mixAudioContext().resume().catch(()=>{});
     try{lock=await navigator.wakeLock.request('screen')}catch(e){}
-    await loadEngine();
+    const saved=await store.get(KEY(src,model)).catch(()=>null);
+    if(cancelled)throw new Error('cancel');
+    if(saved&&P.tracks.includes(src)){
+      attachStems(src,saved,model,true);
+      if(wasPlaying&&src===P.cur())src.el.play().catch(()=>{});
+      P.toast('저장된 악기 분리를 적용했어요');
+      return;
+    }
+    let q8,weights;
+    if(model===MODELS.q8){
+      if(!q8Ready())throw new Error('이 브라우저에서는 BS-RoFormer에 필요한 WebGPU 또는 JSPI를 사용할 수 없어요');
+      q8=await import('./bs-roformer-q8.mjs');
+      await q8.checkAdapter();
+      if(engine){const session=engine.session;engine=null;await session.release().catch(()=>{})}
+      weights=await getModel(model.url,model);
+    }else await loadEngine();
     if(cancelled)throw new Error('cancel');
     show('곡 읽는 중',0,'음원을 44.1kHz 스테레오로 변환해요');
     const data=await (await fetch(src.url)).arrayBuffer();
@@ -1157,20 +1235,22 @@ async function run(){
     let ab;
     try{ab=await ac.decodeAudioData(data)}finally{await ac.close()}
     const L=ab.getChannelData(0),R=ab.numberOfChannels>1?ab.getChannelData(1):L;
-    show('악기 분리 중',0,engine.threads>1?`${engine.threads}개 코어로 처리해요`:'처리를 시작해요');
-    const [[dl,dr],[bl,br]]=await separate(L,R);
+    show('악기 분리 중',0,model.name+' · 처리를 시작해요');
+    const [[dl,dr],[bl,br]]=q8
+      ?await q8.separate(L,R,weights,splitAbort.signal,(pct,message)=>show(null,pct,message))
+      :await separate(L,R);
     if(cancelled||!P.tracks.includes(src))throw new Error('cancel');
     show('마무리 중',100,'');
     const n=L.length,rl=new Float32Array(n),rr=new Float32Array(n);
     for(let i=0;i<n;i++){rl[i]=L[i]-dl[i]-bl[i];rr[i]=R[i]-dr[i]-br[i]}
-    attachStems(src,wav6([rl,rr,dl,dr,bl,br],44100));
+    attachStems(src,wav6([rl,rr,dl,dr,bl,br],44100),model);
     if(wasPlaying&&src===P.cur())src.el.play().catch(()=>{});
     P.toast('분리 완료 · 아래 버튼으로 악기를 켜고 끄세요');
   }catch(e){
-    if(e.message==='cancel')P.toast('취소했어요');
+    if(cancelled||e.name==='AbortError'||e.message==='cancel')P.toast('취소했어요');
     else{console.error(e);P.toast('실패: '+(e.message||e).toString().slice(0,60))}
   }finally{
-    busy=false;$('sepOv').classList.remove('on');try{lock&&lock.release()}catch(e){}
+    src._separating=false;splitAbort=null;busy=false;$('sepOv').classList.remove('on');try{lock&&lock.release()}catch(e){}
   }
 }
 }

@@ -1,0 +1,53 @@
+diff --git a/external/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/external/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index 222cb44..ac2c30c 100644
+--- a/external/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/external/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -88,7 +88,11 @@ static inline uint32_t ggml_webgpu_u32_from_f32(float value) {
+ 
+ #define WEBGPU_DEFAULT_COMMAND_SUBMIT_BATCH_SIZE 64u
+ #define WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN      10u
++#ifdef __EMSCRIPTEN__
++#define WEBGPU_RUNTIME_WAIT_TIMEOUT_MS           120000u
++#else
+ #define WEBGPU_RUNTIME_WAIT_TIMEOUT_MS           30000u
++#endif
+ #define WEBGPU_RUNTIME_WAIT_TIMEOUT_NS           (WEBGPU_RUNTIME_WAIT_TIMEOUT_MS * 1e6)
+ #define WEBGPU_PARAMS_BUF_SIZE_BYTES             128  // enough for 32 parameters
+ #define WEBGPU_SET_ROWS_ERROR_BUF_SIZE_BYTES     4
+diff --git a/src/models/roformer/assets.cpp b/src/models/roformer/assets.cpp
+index 3ec9326..7f108cc 100644
+--- a/src/models/roformer/assets.cpp
++++ b/src/models/roformer/assets.cpp
+@@ -162,6 +162,12 @@ RoformerArchitectureConfig parse_config(
+     config.stereo = json::optional_bool(parsed, "stereo", true);
+     config.channels = config.stereo ? 2 : 1;
+     config.chunk_size = json::require_i32(parsed, "chunk_size");
++#ifdef __EMSCRIPTEN__
++    // Bound the WebGPU working set when processing long SW time-attention sequences.
++    if (std::string_view(family) == "bs_roformer") {
++        config.chunk_size = std::min(config.chunk_size, 245760);
++    }
++#endif
+     config.inference_batch_size = json::optional_i32(parsed, "batch_size", 1);
+     config.inference_num_overlap = json::require_i32(parsed, "num_overlap");
+     config.inference_normalize = json::optional_bool(parsed, "normalize", false);
+diff --git a/src/models/roformer/runtime.cpp b/src/models/roformer/runtime.cpp
+index 6dc7c6e..2a50695 100644
+--- a/src/models/roformer/runtime.cpp
++++ b/src/models/roformer/runtime.cpp
+@@ -428,6 +428,15 @@ core::TensorValue attention_from_heads(
+     const core::TensorValue & k_heads,
+     const core::TensorValue & v_heads,
+     int64_t dim) {
++    if (ctx.backend_type == core::BackendType::WebGPU) {
++        // Tiled attention avoids materializing the full time-axis score matrices.
++        return modules::ScaledDotProductAttentionModule({
++            dim,
++            modules::ScaledDotProductAttentionLowering::Flash,
++            GGML_PREC_F32,
++            modules::AttentionCausality::NonCausal,
++        }).build(ctx, q_heads, k_heads, v_heads);
++    }
+     if (ctx.backend_type == core::BackendType::Cuda || ctx.backend_type == core::BackendType::Vulkan) {
+         return modules::ScaledDotProductAttentionModule({
+             dim,
