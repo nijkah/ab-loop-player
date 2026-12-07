@@ -2,6 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "",
-  "buildCommand": "mkdir -p dist && cp app/src/main/assets/index.html dist/index.html",
+  "buildCommand": "node web/build.mjs",
   "outputDirectory": "dist"
 }

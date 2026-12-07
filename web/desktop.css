@@ -1,0 +1,217 @@
+#app {
+  --desktop-gutter: clamp(18px, 2.4vw, 34px);
+  --desktop-line: #38383b;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 420px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "media tools"
+    "media controls"
+    "media playlist"
+    "timeline playlist";
+  column-gap: clamp(16px, 2vw, 28px);
+  max-width: 1680px;
+  margin-inline: auto;
+  padding: var(--desktop-gutter);
+}
+
+#ctl {
+  display: contents;
+}
+
+#stage {
+  grid-area: media;
+  min-height: 0;
+  height: auto;
+  border: 1px solid var(--desktop-line);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+}
+
+#stage:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
+
+#app .cover {
+  background: #1b1b1d;
+}
+
+#app .stage.none .cover > div::after {
+  content: "파일을 여기로 끌어다 놓을 수도 있어요";
+  display: block;
+  margin-top: 14px;
+  color: var(--mute);
+  font-size: .875rem;
+}
+
+#app .tl {
+  grid-area: timeline;
+  padding: 12px 20px 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0 0 16px 16px;
+  background: var(--deep);
+}
+
+#app .times {
+  font-size: 1rem;
+}
+
+#app .track {
+  height: 40px;
+}
+
+#app .rail {
+  top: 15px;
+  height: 10px;
+  border-radius: 5px;
+}
+
+#app .head {
+  top: 10px;
+  bottom: 10px;
+}
+
+#app .flag {
+  top: 9px;
+  height: 22px;
+}
+
+#app .tools {
+  grid-area: tools;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  border-radius: 16px 16px 0 0;
+}
+
+#app .tool {
+  height: 60px;
+  font-size: .8125rem;
+}
+
+#app .tool:focus-visible {
+  outline-offset: -3px;
+}
+
+#app .pad {
+  grid-area: controls;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--desktop-line);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+}
+
+#app .k {
+  height: 50px;
+}
+
+#app .k small {
+  font-size: .8125rem;
+}
+
+#app .k svg.i {
+  width: 25px;
+  height: 25px;
+}
+
+#app .play {
+  width: 58px;
+  height: 58px;
+}
+
+#app .tool:hover,
+#app .k:hover,
+#app .play:hover,
+#app .openbig:hover,
+#app .trk.add:hover {
+  background: #343438;
+}
+
+#app .plist {
+  grid-area: playlist;
+  flex-direction: column;
+  min-height: 0;
+  gap: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: none;
+  scrollbar-width: thin;
+  padding: 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 16px;
+  background: var(--deep);
+}
+
+#app .plist::before {
+  content: "재생목록";
+  display: block;
+  flex: none;
+  padding: 2px 4px 5px;
+  font-size: .9375rem;
+  font-weight: 700;
+}
+
+#app .plist::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+}
+
+#app .trk {
+  width: 100%;
+  max-width: none;
+  height: 46px;
+}
+
+#app .trk:not(.cur):not(.add):hover {
+  background: #2b2b2e;
+}
+
+#app .trk .t {
+  flex: 1;
+}
+
+#app .trk .t b {
+  font-size: .875rem;
+}
+
+#app .trk .t span {
+  font-size: .75rem;
+}
+
+#app .trk.add {
+  justify-content: center;
+}
+
+#metro .mtop,
+#metro .mbody {
+  width: min(100%, 960px);
+  margin-inline: auto;
+}
+
+#metro .mbody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  grid-template-areas:
+    "tempo options"
+    "tempo range"
+    "tempo playback"
+    "presets presets"
+    "hint hint";
+  align-content: start;
+  flex: 0 1 auto;
+  overflow: auto;
+}
+
+#metro .mcard {
+  grid-area: tempo;
+  align-content: center;
+}
+
+#metro .opts { grid-area: options; }
+#metro .mrange { grid-area: range; }
+#metro .mctl { grid-area: playback; }
+#metro .presets { grid-area: presets; }
+#metro .mhint { grid-area: hint; }

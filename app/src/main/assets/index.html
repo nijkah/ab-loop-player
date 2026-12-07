@@ -473,6 +473,9 @@ $('fsBtn').onclick=async()=>{
 document.addEventListener('keydown',e=>{
   if(document.getElementById('metro')?.classList.contains('on'))return;
   const k=e.key;
+  if(k!=='Escape'&&(openSheet||e.altKey||e.ctrlKey||e.metaKey||
+    e.target.closest?.('input,select,textarea,[contenteditable]')||
+    (k===' '&&e.target.closest?.('button,a[href]'))))return;
   if(k===' '){e.preventDefault();togglePlay()}
   else if(k==='ArrowLeft')seek(T?T.el.currentTime-5:0);else if(k==='ArrowRight')seek(T?T.el.currentTime+5:0);
   else if(k==='ArrowUp')go(-1);else if(k==='ArrowDown')go(1);
